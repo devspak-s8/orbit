@@ -12,6 +12,8 @@ export default defineConfig({
       '/v1': 'http://localhost:8080',
       '/healthz': 'http://localhost:8080',
       '/hooks': 'http://localhost:8080',
+      '/forms': 'http://localhost:8080',
+      '/status-pages': 'http://localhost:8080',
     },
   },
 })
