@@ -1,7 +1,8 @@
 {
   "name": "@orbit/desktop",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "ORBIT desktop — a native shell for your self-hosted ORBIT workspace",
+  "author": "ORBIT contributors",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -15,6 +16,7 @@
   "build": {
     "appId": "org.orbit.desktop",
     "productName": "ORBIT",
+    "electronDist": "node_modules/electron/dist",
     "files": [
       "main.js",
       "preload.js",
