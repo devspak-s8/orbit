@@ -193,7 +193,7 @@ export interface WorkflowDefinition {
   }
   nodes: Array<{
     id: string
-    type: 'http' | 'log' | 'email' | 'branch'
+    type: 'http' | 'log' | 'email' | 'branch' | 'ai'
     config: {
       method?: string
       url?: string
@@ -205,6 +205,10 @@ export interface WorkflowDefinition {
       to?: string
       subject?: string
       text?: string
+      prompt?: string
+      model?: string
+      maxTokens?: number
+      temperature?: number
       condition?: { field: string; op: string; value: unknown }
       retries?: number
       timeoutMs?: number

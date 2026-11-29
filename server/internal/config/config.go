@@ -23,9 +23,21 @@ type Config struct {
 	// by design for the alpha (ADR-0005): the self-hoster configures the
 	// relay once; an empty host disables the email node with a clear error.
 	SMTP SMTPConfig
+	// LLM configures the AI node's provider. Same ADR-0005 pattern: one
+	// OpenAI-compatible endpoint per server, never per-workspace secrets.
+	// An empty API key disables the AI node with a clear error.
+	LLM LLMConfig
 	// CookieSecure sets the Secure flag on session cookies. Enable when
 	// serving the API over HTTPS (e.g. the public demo behind TLS).
 	CookieSecure bool
+}
+
+// LLMConfig is the OpenAI-compatible chat-completions endpoint the AI
+// node calls. One protocol covers OpenAI, Groq, OpenRouter, ollama, vLLM.
+type LLMConfig struct {
+	BaseURL string
+	APIKey  string
+	Model   string
 }
 
 // SMTPConfig is the outbound email relay configuration.
@@ -49,6 +61,11 @@ func Load() Config {
 			User: envOr("ORBIT_SMTP_USER", ""),
 			Pass: envOr("ORBIT_SMTP_PASS", ""),
 			From: envOr("ORBIT_SMTP_FROM", "orbit@localhost"),
+		},
+		LLM: LLMConfig{
+			BaseURL: envOr("ORBIT_LLM_BASE_URL", "https://api.openai.com/v1"),
+			APIKey:  envOr("ORBIT_LLM_API_KEY", ""),
+			Model:   envOr("ORBIT_LLM_MODEL", ""),
 		},
 		CookieSecure: os.Getenv("ORBIT_COOKIE_SECURE") == "true",
 	}

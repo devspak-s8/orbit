@@ -29,16 +29,18 @@ type Runner struct {
 	pool   *pgxpool.Pool
 	client *http.Client
 	smtp   config.SMTPConfig
+	llm    config.LLMConfig
 	// notifs receives workflow.failed notifications. nil disables them
 	// (self-healing is best-effort: notification errors never fail runs).
 	notifs *notifications.Service
 }
 
-func NewRunner(pool *pgxpool.Pool, smtp config.SMTPConfig, notifs *notifications.Service) *Runner {
+func NewRunner(pool *pgxpool.Pool, smtp config.SMTPConfig, llm config.LLMConfig, notifs *notifications.Service) *Runner {
 	return &Runner{
 		pool:   pool,
 		client: &http.Client{}, // per-request timeouts come from node config
 		smtp:   smtp,
+		llm:    llm,
 		notifs: notifs,
 	}
 }
@@ -252,6 +254,9 @@ func (r *Runner) ProcessNext(ctx context.Context) (bool, error) {
 		stepByNode[steps[i].NodeID] = &steps[i]
 	}
 
+	// The step context resolves {{payload.*}} and {{<nodeId>.<key>}}
+	// tokens for every node in the walk.
+	sc := newStepContext(run.TriggerPayload)
 	executed := map[string]bool{}
 	fail := func(nodeID string, stepErr error) {
 		r.skipPending(ctx, steps, executed)
@@ -306,22 +311,28 @@ func (r *Runner) ProcessNext(ctx context.Context) (bool, error) {
 			if node.Type == "branch" {
 				// A branch step evaluates its condition and records the
 				// taken label — it is not executed like action nodes.
-				taken, terr := evalBranch(node.Config.Condition, run.TriggerPayload)
+				taken, terr := evalBranch(node.Config.Condition, sc)
 				if terr != nil {
 					r.failStep(ctx, st, terr.Error())
 					fail(next, terr)
 					return true, nil
 				}
-				r.completeStep(ctx, st, map[string]any{"taken": taken})
+				out := map[string]any{"taken": taken}
+				r.completeStep(ctx, st, out)
+				sc.set(node.ID, out)
 			} else {
-				out, stepErr := r.execWithRetries(ctx, node, run.TriggerPayload)
+				out, stepErr := r.execWithRetries(ctx, node, sc)
 				if stepErr != nil {
 					r.failStep(ctx, st, stepErr.Error())
 					fail(next, stepErr)
 					return true, nil
 				}
 				r.completeStep(ctx, st, out)
+				sc.set(node.ID, out)
 			}
+		} else {
+			// Resumed run: the step's earlier output is on the step row.
+			sc.set(node.ID, st.Output)
 		}
 		executed[next] = true
 		current = next
@@ -332,14 +343,14 @@ func (r *Runner) ProcessNext(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// evalBranch evaluates a branch condition against the run payload.
+// evalBranch evaluates a branch condition against the run context.
 // Numeric comparison when both sides parse as numbers; == and != fall
 // back to string comparison.
-func evalBranch(c *Condition, payload map[string]any) (string, error) {
+func evalBranch(c *Condition, sc *stepContext) (string, error) {
 	if c == nil {
 		return "", fmt.Errorf("branch condition is missing")
 	}
-	left := strings.TrimSpace(substituteTokens(c.Field, payload))
+	left := strings.TrimSpace(substituteTokens(c.Field, sc))
 
 	var rn float64
 	rIsNum := false
@@ -378,6 +389,10 @@ func evalBranch(c *Condition, payload map[string]any) (string, error) {
 		return boolLabel(ls == rs), nil
 	case "!=":
 		return boolLabel(ls != rs), nil
+	case "contains":
+		// Substring check — the operator AI triage wants: "does the
+		// model's answer contain URGENT?"
+		return boolLabel(strings.Contains(ls, rs)), nil
 	default:
 		return "", fmt.Errorf("cannot compare %q %s %v (not numeric)", left, c.Op, c.Value)
 	}
@@ -469,14 +484,14 @@ func (r *Runner) findNode(wf Workflow, nodeID string) (Node, bool) {
 	return Node{}, false
 }
 
-func (r *Runner) execWithRetries(ctx context.Context, node Node, payload map[string]any) (map[string]any, error) {
+func (r *Runner) execWithRetries(ctx context.Context, node Node, sc *stepContext) (map[string]any, error) {
 	attempts := node.Config.Retries + 1
 	var lastErr error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		out, err := r.execNode(ctx, node, payload)
+		out, err := r.execNode(ctx, node, sc)
 		if err == nil {
 			return out, nil
 		}
@@ -492,14 +507,16 @@ func (r *Runner) execWithRetries(ctx context.Context, node Node, payload map[str
 	return nil, fmt.Errorf("%w (after %d attempt(s))", lastErr, attempts)
 }
 
-func (r *Runner) execNode(ctx context.Context, node Node, payload map[string]any) (map[string]any, error) {
+func (r *Runner) execNode(ctx context.Context, node Node, sc *stepContext) (map[string]any, error) {
 	switch node.Type {
 	case "http":
-		return r.execHTTP(ctx, node, payload)
+		return r.execHTTP(ctx, node, sc)
 	case "log":
-		return execLog(node, payload)
+		return execLog(node, sc)
 	case "email":
-		return r.execEmail(ctx, node, payload)
+		return r.execEmail(ctx, node, sc)
+	case "ai":
+		return r.execLLM(ctx, node, sc)
 	default:
 		return nil, fmt.Errorf("unknown node type %q", node.Type)
 	}
@@ -508,12 +525,12 @@ func (r *Runner) execNode(ctx context.Context, node Node, payload map[string]any
 // execEmail sends one plain-text email through the server's SMTP relay.
 // All fields support {{payload.*}} substitution. An unconfigured relay
 // fails the node with a clear error — never a silent skip.
-func (r *Runner) execEmail(ctx context.Context, node Node, payload map[string]any) (map[string]any, error) {
+func (r *Runner) execEmail(ctx context.Context, node Node, sc *stepContext) (map[string]any, error) {
 	if r.smtp.Host == "" {
 		return nil, fmt.Errorf("email is not configured on this server: set ORBIT_SMTP_HOST (see README)")
 	}
 
-	to := strings.Split(substituteTokens(node.Config.To, payload), ",")
+	to := strings.Split(substituteTokens(node.Config.To, sc), ",")
 	recipients := make([]string, 0, len(to))
 	for _, addr := range to {
 		if addr = strings.TrimSpace(addr); addr != "" {
@@ -523,8 +540,8 @@ func (r *Runner) execEmail(ctx context.Context, node Node, payload map[string]an
 	if len(recipients) == 0 {
 		return nil, fmt.Errorf("email node has no recipients after substitution")
 	}
-	subject := substituteTokens(node.Config.Subject, payload)
-	text := substituteTokens(node.Config.Text, payload)
+	subject := substituteTokens(node.Config.Subject, sc)
+	text := substituteTokens(node.Config.Text, sc)
 
 	msg := &bytes.Buffer{}
 	fmt.Fprintf(msg, "From: %s\r\n", r.smtp.From)
@@ -545,11 +562,105 @@ func (r *Runner) execEmail(ctx context.Context, node Node, payload map[string]an
 	return map[string]any{"to": recipients, "subject": subject}, nil
 }
 
-// execHTTP performs the node's HTTP request. {{payload.key}} tokens in the
-// URL and body are substituted from the trigger payload. Responses with
-// status >= 400 fail the node. Connector presets (Slack, Discord, Telegram,
-// generic webhook) expand into a plain request first.
-func (r *Runner) execHTTP(ctx context.Context, node Node, payload map[string]any) (map[string]any, error) {
+// execLLM runs one completion against the server's OpenAI-compatible
+// endpoint. The substituted prompt is the node's input; the response
+// text lands in the step output as `response`, feeding later nodes via
+// {{nodeId.response}}.
+func (r *Runner) execLLM(ctx context.Context, node Node, sc *stepContext) (map[string]any, error) {
+	if r.llm.APIKey == "" {
+		return nil, fmt.Errorf("AI is not configured on this server: set ORBIT_LLM_API_KEY (see README)")
+	}
+	cfg := node.Config
+	prompt := substituteTokens(cfg.Prompt, sc)
+	if strings.TrimSpace(prompt) == "" {
+		return nil, fmt.Errorf("ai node has no prompt after substitution")
+	}
+	model := cfg.Model
+	if model == "" {
+		model = r.llm.Model
+	}
+	if model == "" {
+		return nil, fmt.Errorf("ai node needs a model: set it on the node or via ORBIT_LLM_MODEL")
+	}
+	maxTokens := cfg.MaxTokens
+	if maxTokens == 0 {
+		maxTokens = 512
+	}
+	temperature := 0.7
+	if cfg.Temperature != nil {
+		temperature = *cfg.Temperature
+	}
+
+	reqBody, err := json.Marshal(map[string]any{
+		"model":       model,
+		"messages":    []map[string]any{{"role": "user", "content": prompt}},
+		"max_tokens":  maxTokens,
+		"temperature": temperature,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal request: %w", err)
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.nodeTimeout("ai"))*time.Millisecond)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost,
+		strings.TrimSuffix(r.llm.BaseURL, "/")+"/chat/completions", bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+r.llm.APIKey)
+
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("model API returned %d: %s", resp.StatusCode, truncateForLog(raw, 400))
+	}
+
+	var completion struct {
+		Model   string `json:"model"`
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(raw, &completion); err != nil {
+		return nil, fmt.Errorf("decode completion: %w", err)
+	}
+	if len(completion.Choices) == 0 {
+		return nil, fmt.Errorf("model API returned no choices")
+	}
+	return map[string]any{
+		"response": completion.Choices[0].Message.Content,
+		"model":    completion.Model,
+		"usage": map[string]any{
+			"promptTokens":     completion.Usage.PromptTokens,
+			"completionTokens": completion.Usage.CompletionTokens,
+		},
+	}, nil
+}
+
+func truncateForLog(b []byte, max int) string {
+	if len(b) <= max {
+		return string(b)
+	}
+	return string(b[:max]) + "…"
+}
+
+// execHTTP performs the node's HTTP request. {{payload.key}} and
+// {{nodeId.key}} tokens in the URL and body are substituted from the run
+// context. Responses with status >= 400 fail the node.
+func (r *Runner) execHTTP(ctx context.Context, node Node, sc *stepContext) (map[string]any, error) {
 	cfg := node.Config
 	if cfg.Connector != "" {
 		expanded, err := expandConnector(cfg)
@@ -558,7 +669,7 @@ func (r *Runner) execHTTP(ctx context.Context, node Node, payload map[string]any
 		}
 		cfg = expanded
 	}
-	url := substituteTokens(cfg.URL, payload)
+	url := substituteTokens(cfg.URL, sc)
 
 	var bodyReader io.Reader
 	if cfg.Body != nil {
@@ -566,10 +677,10 @@ func (r *Runner) execHTTP(ctx context.Context, node Node, payload map[string]any
 		if err != nil {
 			return nil, fmt.Errorf("marshal body: %w", err)
 		}
-		bodyReader = bytes.NewReader([]byte(substituteTokens(string(raw), payload)))
+		bodyReader = bytes.NewReader([]byte(substituteTokens(string(raw), sc)))
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.nodeTimeout())*time.Millisecond)
+	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.nodeTimeout("http"))*time.Millisecond)
 	defer cancel()
 
 	req, err := http.NewRequestWithContext(reqCtx, cfg.Method, url, bodyReader)
@@ -580,7 +691,7 @@ func (r *Runner) execHTTP(ctx context.Context, node Node, payload map[string]any
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for k, v := range cfg.Headers {
-		req.Header.Set(k, substituteTokens(v, payload))
+		req.Header.Set(k, substituteTokens(v, sc))
 	}
 
 	resp, err := r.client.Do(req)
@@ -604,22 +715,26 @@ func (r *Runner) execHTTP(ctx context.Context, node Node, payload map[string]any
 	return out, nil
 }
 
-func execLog(node Node, payload map[string]any) (map[string]any, error) {
-	out := map[string]any{"message": substituteTokens(node.Config.Message, payload)}
+func execLog(node Node, sc *stepContext) (map[string]any, error) {
+	out := map[string]any{"message": substituteTokens(node.Config.Message, sc)}
 	return out, nil
 }
 
-// substituteTokens replaces {{payload.key}} tokens with values from the
-// trigger payload. Unknown tokens are replaced with an empty string.
-func substituteTokens(s string, payload map[string]any) string {
+// substituteTokens replaces {{payload.key}} and {{nodeId.key}} tokens:
+// "payload" addresses the trigger; any other name addresses a completed
+// step. Unknown tokens become empty strings.
+func substituteTokens(s string, sc *stepContext) string {
+	if sc == nil {
+		sc = newStepContext(nil)
+	}
 	return placeholderPattern.ReplaceAllStringFunc(s, func(m string) string {
-		key := placeholderPattern.FindStringSubmatch(m)[1]
-		v, ok := payload[key]
+		groups := placeholderPattern.FindStringSubmatch(m)
+		v, ok := sc.lookup(groups[1], groups[2])
 		if !ok {
 			return ""
 		}
-		if s, ok := v.(string); ok {
-			return s
+		if str, ok := v.(string); ok {
+			return str
 		}
 		return fmt.Sprintf("%v", v)
 	})

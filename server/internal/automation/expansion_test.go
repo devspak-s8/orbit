@@ -98,16 +98,16 @@ func TestBranchRoutesYesAndNo(t *testing.T) {
 
 func TestBranchStringEquality(t *testing.T) {
 	// == on strings, and a mismatched numeric comparison error.
-	if got, err := evalBranch(&Condition{Field: "{{payload.plan}}", Op: "==", Value: "pro"}, map[string]any{"plan": "pro"}); err != nil || got != "yes" {
+	if got, err := evalBranch(&Condition{Field: "{{payload.plan}}", Op: "==", Value: "pro"}, newStepContext(map[string]any{"plan": "pro"})); err != nil || got != "yes" {
 		t.Errorf("string ==: got %q, err %v; want yes", got, err)
 	}
-	if got, err := evalBranch(&Condition{Field: "{{payload.plan}}", Op: "!=", Value: "pro"}, map[string]any{"plan": "pro"}); err != nil || got != "no" {
+	if got, err := evalBranch(&Condition{Field: "{{payload.plan}}", Op: "!=", Value: "pro"}, newStepContext(map[string]any{"plan": "pro"})); err != nil || got != "no" {
 		t.Errorf("string !=: got %q, err %v; want no", got, err)
 	}
-	if _, err := evalBranch(&Condition{Field: "abc", Op: ">", Value: "notanumber"}, nil); err == nil {
+	if _, err := evalBranch(&Condition{Field: "abc", Op: ">", Value: "notanumber"}, newStepContext(nil)); err == nil {
 		t.Error("ordered op on non-numerics should error")
 	}
-	if got, err := evalBranch(&Condition{Field: "{{payload.n}}", Op: "<=", Value: 10}, map[string]any{"n": 10}); err != nil || got != "yes" {
+	if got, err := evalBranch(&Condition{Field: "{{payload.n}}", Op: "<=", Value: 10}, newStepContext(map[string]any{"n": 10})); err != nil || got != "yes" {
 		t.Errorf("<= 10: got %q, err %v; want yes", got, err)
 	}
 }

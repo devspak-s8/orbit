@@ -67,7 +67,7 @@ func setup(t *testing.T) *env {
 
 	return &env{
 		svc:     NewService(pool),
-		runner:  NewRunner(pool, config.SMTPConfig{}, nil),
+		runner:  NewRunner(pool, config.SMTPConfig{}, config.LLMConfig{}, nil),
 		events:  eventsSvc,
 		userID:  user.ID,
 		wsID:    ws.ID,

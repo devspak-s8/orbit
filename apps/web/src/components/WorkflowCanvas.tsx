@@ -24,6 +24,7 @@ const NODE_COLORS: Record<string, string> = {
   log: 'border-neutral-600 bg-neutral-800 text-neutral-300',
   email: 'border-amber-700 bg-amber-900/20 text-amber-300',
   branch: 'border-violet-700 bg-violet-900/20 text-violet-300',
+  ai: 'border-fuchsia-700 bg-fuchsia-900/20 text-fuchsia-300',
 }
 
 // The catalog is static server data; cache it for the session.
@@ -142,7 +143,7 @@ export function WorkflowCanvas({
     setConnecting(id)
   }
 
-  const addNode = (type: 'http' | 'log' | 'email' | 'branch') => {
+  const addNode = (type: 'http' | 'log' | 'email' | 'branch' | 'ai') => {
     const id = `n${Date.now()}`
     const node = {
       id,
@@ -153,7 +154,9 @@ export function WorkflowCanvas({
           ? { message: 'hello' }
           : type === 'email'
             ? { to: 'you@example.com', subject: 'Hi' }
-            : { condition: { field: '{{payload.value}}', op: '==', value: 'x' } },
+            : type === 'ai'
+              ? { prompt: 'Summarize: {{payload.text}}', maxTokens: 512 }
+              : { condition: { field: '{{payload.value}}', op: '==', value: 'x' } },
     }
     setDef({
       ...def,
@@ -196,6 +199,16 @@ export function WorkflowCanvas({
         n.id === nodeId
           ? { ...n, config: { ...n.config, params: { ...n.config.params, [key]: value } } }
           : n,
+      ),
+    })
+    setDirty(true)
+  }
+
+  const setConfig = (nodeId: string, key: string, value: unknown) => {
+    setDef({
+      ...def,
+      nodes: def.nodes.map((n) =>
+        n.id === nodeId ? { ...n, config: { ...n.config, [key]: value } } : n,
       ),
     })
     setDirty(true)
@@ -248,6 +261,9 @@ export function WorkflowCanvas({
         </button>
         <button onClick={() => addNode('email')} className="rounded border border-amber-700 bg-amber-900/20 px-2 py-1 text-amber-300 hover:bg-amber-900/40">
           + Email
+        </button>
+        <button onClick={() => addNode('ai')} className="rounded border border-fuchsia-700 bg-fuchsia-900/20 px-2 py-1 text-fuchsia-300 hover:bg-fuchsia-900/40">
+          + AI
         </button>
         <button onClick={() => addNode('branch')} className="rounded border border-violet-700 bg-violet-900/20 px-2 py-1 text-violet-300 hover:bg-violet-900/40">
           + Branch
@@ -351,7 +367,60 @@ export function WorkflowCanvas({
               </button>
             </div>
 
-            {selConnector ? (
+            {selNode.type === 'ai' ? (
+              <div className="space-y-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-neutral-300">Prompt</span>
+                  <textarea
+                    rows={5}
+                    value={selNode.config.prompt ?? ''}
+                    placeholder={'Summarize this thread:\n{{payload.text}}'}
+                    onChange={(e) => setConfig(selected, 'prompt', e.target.value)}
+                    className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-2 text-xs focus:border-fuchsia-600 focus:outline-none"
+                  />
+                  <span className="block text-[10px] text-neutral-600">
+                    The answer is available to later nodes as{' '}
+                    <code className="text-neutral-400">{'{{'}{selNode.id}.response{'}}'}</code> —
+                    chain it into Slack, branches, or anything downstream.
+                  </span>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium text-neutral-300">Model (optional — server default applies)</span>
+                  <input
+                    type="text"
+                    value={selNode.config.model ?? ''}
+                    placeholder="from server config"
+                    onChange={(e) => setConfig(selected, 'model', e.target.value)}
+                    className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1.5 font-mono text-xs focus:border-fuchsia-600 focus:outline-none"
+                  />
+                </label>
+                <div className="flex gap-3">
+                  <label className="flex-1 space-y-1">
+                    <span className="text-xs font-medium text-neutral-300">Max tokens</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={4096}
+                      value={selNode.config.maxTokens ?? 512}
+                      onChange={(e) => setConfig(selected, 'maxTokens', Number(e.target.value))}
+                      className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-xs focus:border-fuchsia-600 focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex-1 space-y-1">
+                    <span className="text-xs font-medium text-neutral-300">Temperature</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={2}
+                      step={0.1}
+                      value={selNode.config.temperature ?? 0.7}
+                      onChange={(e) => setConfig(selected, 'temperature', Number(e.target.value))}
+                      className="w-full rounded border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-xs focus:border-fuchsia-600 focus:outline-none"
+                    />
+                  </label>
+                </div>
+              </div>
+            ) : selConnector ? (
               <div className="space-y-3">
                 {selConnector.fields.map((f) => (
                   <label key={f.key} className="block space-y-1">

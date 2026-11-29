@@ -59,8 +59,11 @@ type AssertionResult struct {
 }
 
 // Simulate walks the definition against the payload, intercepting side
-// effects. It never touches the network or the database.
+// effects. It never touches the network or the database. Branch decisions
+// are known and recorded; downstream references to unknown outputs (LLM or
+// HTTP responses) substitute to empty.
 func Simulate(def *Definition, payload map[string]any) SimResult {
+	sc := newStepContext(payload)
 	byID := map[string]Node{}
 	for _, n := range def.Nodes {
 		byID[n.ID] = n
@@ -86,7 +89,7 @@ func Simulate(def *Definition, payload map[string]any) SimResult {
 		}
 		var next string
 		if current != "trigger" && byID[current].Type == "branch" {
-			taken, err := evalBranch(byID[current].Config.Condition, payload)
+			taken, err := evalBranch(byID[current].Config.Condition, sc)
 			if err != nil {
 				sn := record(byID[current], "failed")
 				sn.Error = err.Error()
@@ -113,19 +116,20 @@ func Simulate(def *Definition, payload map[string]any) SimResult {
 		node := byID[next]
 		switch node.Type {
 		case "branch":
-			taken, err := evalBranch(node.Config.Condition, payload)
+			taken, err := evalBranch(node.Config.Condition, sc)
 			if err != nil {
 				sn := record(node, "failed")
 				sn.Error = err.Error()
 			} else {
 				sn := record(node, "completed")
 				sn.Output = map[string]any{"taken": taken}
+				sc.set(node.ID, sn.Output)
 				visited[next] = true
 				current = next
 			}
 		case "http":
 			sn := record(node, "completed")
-			req, err := simRequest(node.Config, payload)
+			req, err := simRequest(node.Config, sc)
 			if err != nil {
 				sn.Status = "failed"
 				sn.Error = err.Error()
@@ -136,12 +140,18 @@ func Simulate(def *Definition, payload map[string]any) SimResult {
 			}
 		case "email":
 			sn := record(node, "completed")
-			sn.Email = simEmail(node.Config, payload)
+			sn.Email = simEmail(node.Config, sc)
+			visited[next] = true
+			current = next
+		case "ai":
+			sn := record(node, "completed")
+			sn.Output = map[string]any{"prompt": substituteTokens(node.Config.Prompt, sc)}
 			visited[next] = true
 			current = next
 		case "log":
 			sn := record(node, "completed")
-			sn.Output = map[string]any{"message": substituteTokens(node.Config.Message, payload)}
+			sn.Output = map[string]any{"message": substituteTokens(node.Config.Message, sc)}
+			sc.set(node.ID, sn.Output)
 			visited[next] = true
 			current = next
 		default:
@@ -168,7 +178,7 @@ func Simulate(def *Definition, payload map[string]any) SimResult {
 
 // simRequest expands connector presets and builds the request the runner
 // would send — substituted, never delivered.
-func simRequest(cfg NodeConfig, payload map[string]any) (*SimRequest, error) {
+func simRequest(cfg NodeConfig, sc *stepContext) (*SimRequest, error) {
 	if cfg.Connector != "" {
 		expanded, err := expandConnector(cfg)
 		if err != nil {
@@ -178,19 +188,19 @@ func simRequest(cfg NodeConfig, payload map[string]any) (*SimRequest, error) {
 	}
 	req := &SimRequest{
 		Method:  cfg.Method,
-		URL:     substituteTokens(cfg.URL, payload),
+		URL:     substituteTokens(cfg.URL, sc),
 		Headers: map[string]string{},
 		Body:    map[string]any{},
 	}
 	for k, v := range cfg.Headers {
-		req.Headers[k] = substituteTokens(v, payload)
+		req.Headers[k] = substituteTokens(v, sc)
 	}
 	if cfg.Body != nil {
 		raw, err := json.Marshal(cfg.Body)
 		if err != nil {
 			return nil, fmt.Errorf("marshal body: %w", err)
 		}
-		if err := json.Unmarshal([]byte(substituteTokens(string(raw), payload)), &req.Body); err != nil {
+		if err := json.Unmarshal([]byte(substituteTokens(string(raw), sc)), &req.Body); err != nil {
 			return nil, fmt.Errorf("substitute body: %w", err)
 		}
 	}
@@ -198,17 +208,17 @@ func simRequest(cfg NodeConfig, payload map[string]any) (*SimRequest, error) {
 }
 
 // simEmail substitutes every email field without delivering.
-func simEmail(cfg NodeConfig, payload map[string]any) *SimEmail {
+func simEmail(cfg NodeConfig, sc *stepContext) *SimEmail {
 	recipients := []string{}
-	for _, addr := range strings.Split(substituteTokens(cfg.To, payload), ",") {
+	for _, addr := range strings.Split(substituteTokens(cfg.To, sc), ",") {
 		if addr = strings.TrimSpace(addr); addr != "" {
 			recipients = append(recipients, addr)
 		}
 	}
 	return &SimEmail{
 		To:      recipients,
-		Subject: substituteTokens(cfg.Subject, payload),
-		Text:    substituteTokens(cfg.Text, payload),
+		Subject: substituteTokens(cfg.Subject, sc),
+		Text:    substituteTokens(cfg.Text, sc),
 	}
 }
 
@@ -253,6 +263,8 @@ func simProperty(node SimNode, property string) (any, bool) {
 		return node.Output["taken"], node.Output["taken"] != nil
 	case property == "message":
 		return node.Output["message"], node.Output["message"] != nil
+	case property == "prompt":
+		return node.Output["prompt"], node.Output["prompt"] != nil
 	case property == "request.url" && node.Request != nil:
 		return node.Request.URL, true
 	case property == "request.method" && node.Request != nil:

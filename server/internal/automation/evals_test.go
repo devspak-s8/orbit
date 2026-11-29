@@ -314,7 +314,7 @@ func TestFailureNotificationsAndRetry(t *testing.T) {
 	ctx := context.Background()
 
 	notifSvc := notifications.NewService(env.runner.pool)
-	healing := NewRunner(env.runner.pool, config.SMTPConfig{}, notifSvc)
+	healing := NewRunner(env.runner.pool, config.SMTPConfig{}, config.LLMConfig{}, notifSvc)
 
 	// A workflow that fails: the node points at a closed port.
 	deadDef := Definition{

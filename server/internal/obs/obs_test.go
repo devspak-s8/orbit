@@ -183,9 +183,12 @@ func TestCheckerDownAndRecovered(t *testing.T) {
 		}
 	}
 
-	// First pass: healthy, no event.
+	// First pass: healthy, no event. The count is >=1 rather than ==1:
+	// the due queue is global, and orphaned monitors from interrupted
+	// test runs may also be claimable — this test only owns its own
+	// monitor's state, which the assertions below verify.
 	forceDue()
-	if n, err := e.svc.ProcessDue(ctx); err != nil || n != 1 {
+	if n, err := e.svc.ProcessDue(ctx); err != nil || n < 1 {
 		t.Fatalf("ProcessDue = %d, %v", n, err)
 	}
 	if got := eventTypes(t, e); len(got) != 0 {
@@ -258,7 +261,7 @@ func TestMonitorDownFiresWorkflow(t *testing.T) {
 	ctx := context.Background()
 
 	auto := automation.NewService(e.pool)
-	runner := automation.NewRunner(e.pool, config.SMTPConfig{}, nil)
+	runner := automation.NewRunner(e.pool, config.SMTPConfig{}, config.LLMConfig{}, nil)
 	runnerCtx, stopRunner := context.WithCancel(ctx)
 	go runner.Run(runnerCtx)
 	defer stopRunner()

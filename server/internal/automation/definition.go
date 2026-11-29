@@ -42,6 +42,12 @@ type NodeConfig struct {
 	To      string `json:"to,omitempty"`
 	Subject string `json:"subject,omitempty"`
 	Text    string `json:"text,omitempty"`
+	// AI node: one-shot completion against the server's OpenAI-compatible
+	// endpoint. Prompt substitutes {{payload.*}} and {{<node>.<key>}} tokens.
+	Prompt      string   `json:"prompt,omitempty"`
+	Model       string   `json:"model,omitempty"`
+	MaxTokens   int      `json:"maxTokens,omitempty"`
+	Temperature *float64 `json:"temperature,omitempty"`
 	// Branch node: condition on the trigger payload.
 	Condition *Condition `json:"condition,omitempty"`
 	// Both.
@@ -53,7 +59,7 @@ type NodeConfig struct {
 type Condition struct {
 	// Field is a template: "{{payload.score}}".
 	Field string `json:"field"`
-	// Op is one of >, >=, <, <=, ==, !=.
+	// Op is one of >, >=, <, <=, ==, !=, contains.
 	Op string `json:"op"`
 	// Value is the right-hand side (number or string).
 	Value any `json:"value"`
@@ -91,11 +97,14 @@ const (
 )
 
 var (
-	nodeTypes   = map[string]bool{"http": true, "log": true, "email": true, "branch": true}
+	nodeTypes   = map[string]bool{"http": true, "log": true, "email": true, "branch": true, "ai": true}
 	httpMethods = map[string]bool{"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true}
-	// placeholderPattern matches {{payload.key}} tokens in URL/body values.
-	placeholderPattern = regexp.MustCompile(`\{\{\s*payload\.([a-zA-Z0-9_]+)\s*\}\}`)
-	condOps            = map[string]bool{">": true, ">=": true, "<": true, "<=": true, "==": true, "!=": true}
+	// placeholderPattern matches {{payload.key}} tokens in URLs, bodies,
+	// prompts, and conditions. {{<nodeId>.<key>}} addresses the output of
+	// a previously completed step; {{payload.*}} keeps addressing the
+	// trigger payload.
+	placeholderPattern = regexp.MustCompile(`\{\{\s*([a-zA-Z0-9_]+)\.([a-zA-Z0-9_]+)\s*\}\}`)
+	condOps            = map[string]bool{">": true, ">=": true, "<": true, "<=": true, "==": true, "!=": true, "contains": true}
 )
 
 // Validate checks the definition and returns a combined error listing every
@@ -171,6 +180,23 @@ func (d *Definition) Validate() error {
 				problems = append(problems, fmt.Sprintf("node %q: timeoutMs must be 0-%d", n.ID, maxNodeSecs*1000))
 			}
 		}
+		if n.Type == "ai" {
+			if strings.TrimSpace(n.Config.Prompt) == "" {
+				problems = append(problems, fmt.Sprintf("node %q: ai requires prompt", n.ID))
+			}
+			if len(n.Config.Prompt) > 16000 {
+				problems = append(problems, fmt.Sprintf("node %q: prompt must be at most 16000 characters", n.ID))
+			}
+			if n.Config.MaxTokens < 0 || n.Config.MaxTokens > 4096 {
+				problems = append(problems, fmt.Sprintf("node %q: maxTokens must be 0-4096", n.ID))
+			}
+			if n.Config.Temperature != nil && (*n.Config.Temperature < 0 || *n.Config.Temperature > 2) {
+				problems = append(problems, fmt.Sprintf("node %q: temperature must be 0-2", n.ID))
+			}
+			if n.Config.Retries < 0 || n.Config.Retries > 5 {
+				problems = append(problems, fmt.Sprintf("node %q: retries must be 0-5", n.ID))
+			}
+		}
 		if n.Type == "email" {
 			// Template tokens substitute at runtime; a literal address is
 			// validated now, a templated one validates on delivery.
@@ -194,7 +220,7 @@ func (d *Definition) Validate() error {
 					problems = append(problems, fmt.Sprintf("node %q: condition requires field", n.ID))
 				}
 				if !condOps[c.Op] {
-					problems = append(problems, fmt.Sprintf("node %q: condition op must be one of > >= < <= == !=", n.ID))
+					problems = append(problems, fmt.Sprintf("node %q: condition op must be one of > >= < <= == != contains", n.ID))
 				}
 				if c.Value == nil {
 					problems = append(problems, fmt.Sprintf("node %q: condition requires value", n.ID))
@@ -288,9 +314,15 @@ func (d *Definition) Order() []Node {
 }
 
 // nodeTimeout returns the configured timeout in milliseconds, or the default.
-func (c NodeConfig) nodeTimeout() int {
+// nodeTimeout returns the configured timeout in milliseconds, or the
+// default for the node type. AI calls are slower than HTTP pings, so
+// their default is 30s rather than 10s.
+func (c NodeConfig) nodeTimeout(nodeType string) int {
 	if c.TimeoutMs > 0 {
 		return c.TimeoutMs
+	}
+	if nodeType == "ai" {
+		return 30 * 1000
 	}
 	return defaultNodeSecs * 1000
 }

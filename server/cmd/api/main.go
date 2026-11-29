@@ -65,7 +65,7 @@ func main() {
 	mods.RegisterUninstallHook("orbit.demo", demoSvc.Cleanup)
 	automationSvc := automation.NewService(pool)
 	notifSvc := notifications.NewService(pool)
-	runner := automation.NewRunner(pool, cfg.SMTP, notifSvc)
+	runner := automation.NewRunner(pool, cfg.SMTP, cfg.LLM, notifSvc)
 	ws.UseNotifications(notifSvc)
 	workSvc := work.NewService(pool, eventsSvc, mods, notifSvc)
 	dataSvc := data.NewService(pool, eventsSvc, mods)
