@@ -20,6 +20,8 @@ import DataModule from './pages/DataModule'
 import DocsPanel from './pages/DocsPanel'
 import WorkspaceDocs from './pages/WorkspaceDocs'
 import PublicForm from './pages/PublicForm'
+import PublicStatusPage from './pages/PublicStatusPage'
+import ObsModule from './pages/ObsModule'
 import APITokens from './pages/APITokens'
 
 function Home({ user }: { user: User }) {
@@ -214,6 +216,8 @@ function ModuleRoute() {
       return <DataModule />
     case 'orbit.docs':
       return <WorkspaceDocs />
+    case 'orbit.obs':
+      return <ObsModule />
     case 'orbit.demo':
       return <ModuleDemo />
     default:
@@ -283,6 +287,7 @@ export default function App() {
         <Route path="/workspaces/:id/data" element={<DataModule />} />
         <Route path="/workspaces/:id/data/:tid" element={<DataModule />} />
         <Route path="/forms/:token" element={<PublicForm />} />
+        <Route path="/status/:token" element={<PublicStatusPage />} />
         <Route path="/tokens" element={<APITokens />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

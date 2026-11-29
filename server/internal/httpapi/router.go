@@ -18,6 +18,7 @@ import (
 	"github.com/orbit-org/orbit/server/internal/mcp"
 	"github.com/orbit-org/orbit/server/internal/modules"
 	"github.com/orbit-org/orbit/server/internal/notifications"
+	"github.com/orbit-org/orbit/server/internal/obs"
 	"github.com/orbit-org/orbit/server/internal/work"
 	"github.com/orbit-org/orbit/server/internal/workspaces"
 )
@@ -34,6 +35,7 @@ type Services struct {
 	Data          *data.Service
 	Notifications *notifications.Service
 	Docs          *docs.Service
+	Obs           *obs.Service
 	MCP           *mcp.Server
 }
 
@@ -82,6 +84,7 @@ func NewRouter(pool *pgxpool.Pool, logger *slog.Logger, allowedOrigins []string,
 	svcs.Work.Handlers(wsAPI)
 	svcs.Data.Handlers(wsAPI)
 	svcs.Docs.Handlers(wsAPI)
+	svcs.Obs.Handlers(wsAPI)
 	api.Handle("/v1/workspaces", svcs.Identity.RequireUser(wsAPI))
 	api.Handle("/v1/workspaces/", svcs.Identity.RequireUser(wsAPI))
 
@@ -93,6 +96,9 @@ func NewRouter(pool *pgxpool.Pool, logger *slog.Logger, allowedOrigins []string,
 
 	// Public form submissions use the same pattern (ADR-0005 semantics).
 	svcs.Data.FormHandlers(mux)
+
+	// Public status pages follow the same secret-in-URL pattern.
+	svcs.Obs.PublicHandlers(mux)
 
 	// MCP server: JSON-RPC 2.0 for external AI assistants. Bearer auth.
 	mux.HandleFunc("POST /mcp", svcs.MCP.HandleMCP)

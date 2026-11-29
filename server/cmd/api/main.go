@@ -23,6 +23,7 @@ import (
 	"github.com/orbit-org/orbit/server/internal/mcp"
 	"github.com/orbit-org/orbit/server/internal/modules"
 	"github.com/orbit-org/orbit/server/internal/notifications"
+	"github.com/orbit-org/orbit/server/internal/obs"
 	"github.com/orbit-org/orbit/server/internal/work"
 	"github.com/orbit-org/orbit/server/internal/workspaces"
 )
@@ -69,11 +70,13 @@ func main() {
 	workSvc := work.NewService(pool, eventsSvc, mods, notifSvc)
 	dataSvc := data.NewService(pool, eventsSvc, mods)
 	docsSvc := docs.NewService(pool, eventsSvc, mods)
+	obsSvc := obs.NewService(pool, eventsSvc, mods)
 	agentsSvc := agents.NewService(pool)
 	mcpServer := mcp.New(pool, ident, agentsSvc, workSvc, dataSvc, docsSvc, automationSvc)
 	mods.RegisterUninstallHook(work.ModuleID, workSvc.Cleanup)
 	mods.RegisterUninstallHook(data.ModuleID, dataSvc.Cleanup)
 	mods.RegisterUninstallHook(docs.ModuleID, docsSvc.Cleanup)
+	mods.RegisterUninstallHook(obs.ModuleID, obsSvc.Cleanup)
 
 	if err := mods.Seed(ctx); err != nil {
 		logger.Error("seeding module registry", "error", err)
@@ -83,6 +86,9 @@ func main() {
 	// The automation worker runs in-process for the alpha (ADR-0004);
 	// its queue is durable so a separate process can take over later.
 	go runner.Run(ctx)
+	// The uptime checker shares the same in-process worker pattern; its
+	// next_due_at cursor is durable, so restarts resume mid-stream.
+	go obsSvc.RunChecker(ctx)
 
 	svcs := httpapi.Services{
 		Identity:      ident,
@@ -94,6 +100,7 @@ func main() {
 		Work:          workSvc,
 		Data:          dataSvc,
 		Docs:          docsSvc,
+		Obs:           obsSvc,
 		Notifications: notifSvc,
 		MCP:           mcpServer,
 	}

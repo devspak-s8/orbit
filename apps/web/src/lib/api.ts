@@ -742,6 +742,121 @@ export function retryWorkflowRun(
   ).then((r) => r.run)
 }
 
+// --- observability ---
+
+export interface Monitor {
+  id: string
+  name: string
+  url: string
+  intervalSec: number
+  expectedStatus: number
+  expectedSubstring: string
+  enabled: boolean
+  showOnStatusPage: boolean
+  lastStatus: 'never' | 'up' | 'down'
+  consecutiveFailures: number
+  lastCheckedAt: string | null
+  uptime24h: number
+  createdAt: string
+}
+
+export interface CheckResult {
+  ok: boolean
+  statusCode: number
+  error: string
+  durationMs: number
+  createdAt: string
+}
+
+export interface MonitorIncident {
+  id: string
+  startedAt: string
+  resolvedAt: string | null
+  lastError: string
+}
+
+export interface ObsStatusPage {
+  id: string
+  workspaceId: string
+  title: string
+  token: string
+  updatedAt: string
+}
+
+export function listMonitors(workspaceId: string): Promise<Monitor[]> {
+  return api<{ monitors: Monitor[] }>(`/v1/workspaces/${workspaceId}/monitors`).then((r) => r.monitors)
+}
+
+export function createMonitor(
+  workspaceId: string,
+  body: {
+    name: string
+    url: string
+    intervalSec?: number
+    expectedStatus?: number
+    expectedSubstring?: string
+    showOnStatusPage?: boolean
+  },
+): Promise<Monitor> {
+  return api<{ monitor: Monitor }>(`/v1/workspaces/${workspaceId}/monitors`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }).then((r) => r.monitor)
+}
+
+export function getMonitor(
+  workspaceId: string,
+  monitorId: string,
+): Promise<{ monitor: Monitor; results: CheckResult[]; incidents: MonitorIncident[] }> {
+  return api(`/v1/workspaces/${workspaceId}/monitors/${monitorId}`)
+}
+
+export function updateMonitor(
+  workspaceId: string,
+  monitorId: string,
+  patch: Partial<{
+    name: string
+    url: string
+    intervalSec: number
+    expectedStatus: number
+    expectedSubstring: string
+    enabled: boolean
+    showOnStatusPage: boolean
+  }>,
+): Promise<Monitor> {
+  return api<{ monitor: Monitor }>(`/v1/workspaces/${workspaceId}/monitors/${monitorId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  }).then((r) => r.monitor)
+}
+
+export function deleteMonitor(workspaceId: string, monitorId: string): Promise<void> {
+  return api(`/v1/workspaces/${workspaceId}/monitors/${monitorId}`, { method: 'DELETE' }).then(
+    () => undefined,
+  )
+}
+
+export function getStatusPage(workspaceId: string): Promise<ObsStatusPage> {
+  return api<{ statusPage: ObsStatusPage }>(`/v1/workspaces/${workspaceId}/status-page`).then(
+    (r) => r.statusPage,
+  )
+}
+
+export function renameStatusPage(workspaceId: string, title: string): Promise<ObsStatusPage> {
+  return api<{ statusPage: ObsStatusPage }>(`/v1/workspaces/${workspaceId}/status-page`, {
+    method: 'PATCH',
+    body: JSON.stringify({ title }),
+  }).then((r) => r.statusPage)
+}
+
+export function fetchPublicStatusPage(token: string): Promise<{
+  title: string
+  monitors: Array<{ name: string; url: string; status: string; uptime24h: number; lastCheckedAt: string | null }>
+  incidents: Array<{ monitorName: string; startedAt: string; resolvedAt: string | null }>
+}> {
+  return api(`/status-pages/${token}`)
+}
+
 export interface DataColumn {
   id: string
   name: string

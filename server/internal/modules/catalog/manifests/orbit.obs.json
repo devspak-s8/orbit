@@ -1,0 +1,13 @@
+{
+  "id": "orbit.obs",
+  "name": "Observability",
+  "version": "1.3.0",
+  "apiVersion": "1",
+  "description": "Uptime monitors with public status pages — down events flow into your automation workflows.",
+  "permissions": ["workspace.read", "events.write"],
+  "dependencies": ["orbit.core"],
+  "events": ["monitor.down", "monitor.recovered"],
+  "entrypoints": {
+    "frontend": "frontend"
+  }
+}

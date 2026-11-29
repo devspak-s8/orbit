@@ -109,6 +109,9 @@ func TestSecurityAudit(t *testing.T) {
 			{"POST", fmt.Sprintf("/v1/workspaces/%s/workflows/%s/evals", wsA, fakeID)},
 			{"POST", fmt.Sprintf("/v1/workspaces/%s/workflows/%s/evals/%s/run", wsA, fakeID, fakeID)},
 			{"POST", fmt.Sprintf("/v1/workspaces/%s/workflows/%s/runs/%s/retry", wsA, fakeID, fakeID)},
+			{"GET", fmt.Sprintf("/v1/workspaces/%s/monitors", wsA)},
+			{"POST", fmt.Sprintf("/v1/workspaces/%s/monitors", wsA)},
+			{"GET", fmt.Sprintf("/v1/workspaces/%s/status-page", wsA)},
 		}
 		for _, r := range noAuthRoutes {
 			req, _ := http.NewRequest(r.method, base+r.path, strings.NewReader("{}"))
@@ -138,6 +141,7 @@ func TestSecurityAudit(t *testing.T) {
 			fmt.Sprintf("/v1/workspaces/%s/tables", wsA),
 			fmt.Sprintf("/v1/workspaces/%s/docs", wsA),
 			fmt.Sprintf("/v1/workspaces/%s/workflows", wsA),
+			fmt.Sprintf("/v1/workspaces/%s/monitors", wsA),
 		}
 		for _, path := range reads {
 			resp, err := clientB.Get(base + path)
@@ -167,6 +171,8 @@ func TestSecurityAudit(t *testing.T) {
 			{"POST", fmt.Sprintf("/v1/workspaces/%s/workflows/%s/evals", wsA, fakeID), `{"name":"Evil"}`},
 			{"POST", fmt.Sprintf("/v1/workspaces/%s/workflows/%s/evals/%s/run", wsA, fakeID, fakeID), `{}`},
 			{"POST", fmt.Sprintf("/v1/workspaces/%s/workflows/%s/runs/%s/retry", wsA, fakeID, fakeID), `{}`},
+			{"POST", fmt.Sprintf("/v1/workspaces/%s/monitors", wsA), `{"name":"Evil","url":"http://evil.example"}`},
+			{"PATCH", fmt.Sprintf("/v1/workspaces/%s/status-page", wsA), `{"title":"Evil"}`},
 		}
 		for _, w := range writes {
 			req, _ := http.NewRequest(w.method, base+w.path, strings.NewReader(w.body))
@@ -280,6 +286,22 @@ func TestSecurityAudit(t *testing.T) {
 		r2 := postRaw(t, base+"/hooks/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", `{"x":1}`)
 		if r1 != r2 {
 			t.Errorf("SECURITY: webhook 404 responses differ:\n  %s\n  %s", r1, r2)
+		}
+		// Public status pages follow the same secret-in-URL pattern: unknown
+		// tokens must 404 identically to random ones.
+		getRaw := func(path string) string {
+			resp, err := http.Get(base + path)
+			if err != nil {
+				t.Fatalf("GET %s: %v", path, err)
+			}
+			defer resp.Body.Close()
+			b, _ := io.ReadAll(resp.Body)
+			return string(b)
+		}
+		s1 := getRaw("/status-pages/definitely-not-real")
+		s2 := getRaw("/status-pages/CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC")
+		if s1 != s2 {
+			t.Errorf("SECURITY: status-page 404 responses differ:\n  %s\n  %s", s1, s2)
 		}
 	})
 
