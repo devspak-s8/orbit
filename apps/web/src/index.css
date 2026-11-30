@@ -4,6 +4,34 @@
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
+/* --- Light theme: a ramp remap -------------------------------------------
+   Every neutral-scale utility in the app compiles to a var(--color-neutral-*)
+   reference, so remapping the scale under html.light flips the whole UI
+   without touching a single component. Values are a hand-tuned inversion:
+   950 (app background) becomes near-white, 100 (brightest text) becomes
+   near-black; the mid-scale steps keep the same *contrast relationships*
+   so borders stay borders and muted text stays muted.
+--------------------------------------------------------------------------- */
+html.light {
+  --color-neutral-950: #fafafa;
+  --color-neutral-900: #f5f5f5;
+  --color-neutral-800: #e5e5e5;
+  --color-neutral-700: #d4d4d4;
+  --color-neutral-600: #a3a3a3;
+  --color-neutral-500: #737373;
+  --color-neutral-400: #525252;
+  --color-neutral-300: #404040;
+  --color-neutral-200: #262626;
+  --color-neutral-100: #171717;
+  --color-neutral-50: #0a0a0a;
+}
+html.light body {
+  background: #fafafa;
+  /* Anything inheriting body color must flip with the ramp, or text
+     stays white-on-white in light mode. */
+  color: var(--color-neutral-100);
+}
+
 /* --- Landing animations (all respect prefers-reduced-motion) --- */
 @keyframes orbit-spin {
   to {

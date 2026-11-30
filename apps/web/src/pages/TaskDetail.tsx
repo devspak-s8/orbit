@@ -34,6 +34,7 @@ import {
   type TimeEntry,
   type TaskStatus,
 } from '../lib/api'
+import TaskAttachments from '../components/TaskAttachments'
 
 const LABEL_COLORS: Record<string, string> = {
   emerald: 'bg-emerald-900/40 text-emerald-300 border-emerald-800/60',
@@ -641,6 +642,9 @@ export default function TaskDetail() {
 
       {/* Subtasks */}
       <SubtasksSection workspaceId={wsId!} taskId={task.id} />
+
+      {/* Attachments (renders nothing without the File Studio module) */}
+      <TaskAttachments wsId={wsId!} />
 
       {/* Dependencies */}
       <DependenciesSection workspaceId={wsId!} projectId={task.projectId} taskId={task.id} />

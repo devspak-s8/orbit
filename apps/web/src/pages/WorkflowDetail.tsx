@@ -247,6 +247,18 @@ export default function WorkflowDetail() {
 
   useEffect(load, [id, wid])
 
+  // While any run is queued or in flight, poll the execution history every
+  // 3s so statuses update live (watch a retry happen without a refresh).
+  useEffect(() => {
+    if (!id || !wid) return
+    const busy = runs?.some((r) => r.status === 'queued' || r.status === 'running')
+    if (!busy) return
+    const timer = setInterval(() => {
+      listWorkflowRuns(id, wid).then(setRuns).catch(() => {})
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [id, wid, runs])
+
   async function openRun(rid: string) {
     if (!id || !wid) return
     try {

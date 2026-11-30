@@ -1,0 +1,13 @@
+{
+  "id": "orbit.files",
+  "name": "File Studio",
+  "version": "1.5.0",
+  "apiVersion": "1",
+  "description": "File uploads and attachments for tasks, records, and pages — disk-backed, content-addressed.",
+  "permissions": ["workspace.read", "events.write"],
+  "dependencies": ["orbit.core"],
+  "events": ["file.uploaded"],
+  "entrypoints": {
+    "frontend": "frontend"
+  }
+}

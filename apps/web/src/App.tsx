@@ -22,7 +22,9 @@ import WorkspaceDocs from './pages/WorkspaceDocs'
 import PublicForm from './pages/PublicForm'
 import PublicStatusPage from './pages/PublicStatusPage'
 import ObsModule from './pages/ObsModule'
+import FilesModule from './pages/FilesModule'
 import APITokens from './pages/APITokens'
+import { ThemeToggle } from './components/ThemeToggle'
 
 function Home({ user }: { user: User }) {
   return (
@@ -191,6 +193,7 @@ function Shell({
           </Link>
         </nav>
         <div className="mt-auto space-y-2 text-xs">
+          <ThemeToggle />
           <NotificationBell />
           <div className="truncate text-neutral-400">{me.email}</div>
           <button
@@ -218,6 +221,8 @@ function ModuleRoute() {
       return <WorkspaceDocs />
     case 'orbit.obs':
       return <ObsModule />
+    case 'orbit.files':
+      return <FilesModule />
     case 'orbit.demo':
       return <ModuleDemo />
     default:

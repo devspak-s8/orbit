@@ -112,6 +112,8 @@ func TestSecurityAudit(t *testing.T) {
 			{"GET", fmt.Sprintf("/v1/workspaces/%s/monitors", wsA)},
 			{"POST", fmt.Sprintf("/v1/workspaces/%s/monitors", wsA)},
 			{"GET", fmt.Sprintf("/v1/workspaces/%s/status-page", wsA)},
+			{"GET", fmt.Sprintf("/v1/workspaces/%s/files", wsA)},
+			{"POST", fmt.Sprintf("/v1/workspaces/%s/files", wsA)},
 		}
 		for _, r := range noAuthRoutes {
 			req, _ := http.NewRequest(r.method, base+r.path, strings.NewReader("{}"))
@@ -142,6 +144,7 @@ func TestSecurityAudit(t *testing.T) {
 			fmt.Sprintf("/v1/workspaces/%s/docs", wsA),
 			fmt.Sprintf("/v1/workspaces/%s/workflows", wsA),
 			fmt.Sprintf("/v1/workspaces/%s/monitors", wsA),
+			fmt.Sprintf("/v1/workspaces/%s/files", wsA),
 		}
 		for _, path := range reads {
 			resp, err := clientB.Get(base + path)

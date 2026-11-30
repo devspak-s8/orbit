@@ -14,6 +14,7 @@ import (
 	"github.com/orbit-org/orbit/server/internal/demo"
 	"github.com/orbit-org/orbit/server/internal/docs"
 	"github.com/orbit-org/orbit/server/internal/events"
+	"github.com/orbit-org/orbit/server/internal/files"
 	"github.com/orbit-org/orbit/server/internal/identity"
 	"github.com/orbit-org/orbit/server/internal/mcp"
 	"github.com/orbit-org/orbit/server/internal/modules"
@@ -36,6 +37,7 @@ type Services struct {
 	Notifications *notifications.Service
 	Docs          *docs.Service
 	Obs           *obs.Service
+	Files         *files.Service
 	MCP           *mcp.Server
 }
 
@@ -85,6 +87,7 @@ func NewRouter(pool *pgxpool.Pool, logger *slog.Logger, allowedOrigins []string,
 	svcs.Data.Handlers(wsAPI)
 	svcs.Docs.Handlers(wsAPI)
 	svcs.Obs.Handlers(wsAPI)
+	svcs.Files.Handlers(wsAPI)
 	api.Handle("/v1/workspaces", svcs.Identity.RequireUser(wsAPI))
 	api.Handle("/v1/workspaces/", svcs.Identity.RequireUser(wsAPI))
 

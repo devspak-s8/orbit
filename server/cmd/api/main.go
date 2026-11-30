@@ -18,6 +18,7 @@ import (
 	"github.com/orbit-org/orbit/server/internal/demo"
 	"github.com/orbit-org/orbit/server/internal/docs"
 	"github.com/orbit-org/orbit/server/internal/events"
+	"github.com/orbit-org/orbit/server/internal/files"
 	"github.com/orbit-org/orbit/server/internal/httpapi"
 	"github.com/orbit-org/orbit/server/internal/identity"
 	"github.com/orbit-org/orbit/server/internal/mcp"
@@ -71,12 +72,14 @@ func main() {
 	dataSvc := data.NewService(pool, eventsSvc, mods)
 	docsSvc := docs.NewService(pool, eventsSvc, mods)
 	obsSvc := obs.NewService(pool, eventsSvc, mods)
+	filesSvc := files.NewService(pool, eventsSvc, mods, cfg.DataDir)
 	agentsSvc := agents.NewService(pool)
 	mcpServer := mcp.New(pool, ident, agentsSvc, workSvc, dataSvc, docsSvc, automationSvc)
 	mods.RegisterUninstallHook(work.ModuleID, workSvc.Cleanup)
 	mods.RegisterUninstallHook(data.ModuleID, dataSvc.Cleanup)
 	mods.RegisterUninstallHook(docs.ModuleID, docsSvc.Cleanup)
 	mods.RegisterUninstallHook(obs.ModuleID, obsSvc.Cleanup)
+	mods.RegisterUninstallHook(files.ModuleID, filesSvc.Cleanup)
 
 	if err := mods.Seed(ctx); err != nil {
 		logger.Error("seeding module registry", "error", err)
@@ -101,6 +104,7 @@ func main() {
 		Data:          dataSvc,
 		Docs:          docsSvc,
 		Obs:           obsSvc,
+		Files:         filesSvc,
 		Notifications: notifSvc,
 		MCP:           mcpServer,
 	}

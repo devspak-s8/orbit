@@ -861,6 +861,66 @@ export function fetchPublicStatusPage(token: string): Promise<{
   return api(`/status-pages/${token}`)
 }
 
+// --- files ---
+
+export interface StoredFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+  ownerType: string
+  ownerId: string | null
+  createdBy: string | null
+  createdAt: string
+}
+
+export function listFiles(
+  workspaceId: string,
+  ownerType?: string,
+  ownerId?: string,
+): Promise<StoredFile[]> {
+  const params = new URLSearchParams()
+  if (ownerType) params.set('ownerType', ownerType)
+  if (ownerId) params.set('ownerId', ownerId)
+  const qs = params.toString()
+  return api<{ files: StoredFile[] }>(
+    `/v1/workspaces/${workspaceId}/files${qs ? `?${qs}` : ''}`,
+  ).then((r) => r.files)
+}
+
+export function uploadFile(
+  workspaceId: string,
+  file: File,
+  ownerType?: string,
+  ownerId?: string,
+): Promise<StoredFile> {
+  const form = new FormData()
+  form.append('file', file)
+  if (ownerType) form.append('ownerType', ownerType)
+  if (ownerId) form.append('ownerId', ownerId)
+  return fetch(`/v1/workspaces/${workspaceId}/files`, {
+    method: 'POST',
+    body: form,
+  }).then(async (resp) => {
+    if (!resp.ok) {
+      const body = await resp.json().catch(() => null)
+      throw new ApiError(body?.error?.code ?? 'upload_failed', body?.error?.message ?? 'Upload failed')
+    }
+    const body = await resp.json()
+    return body.file as StoredFile
+  })
+}
+
+export function fileDownloadURL(workspaceId: string, fileId: string): string {
+  return `/v1/workspaces/${workspaceId}/files/${fileId}/download`
+}
+
+export function deleteFile(workspaceId: string, fileId: string): Promise<void> {
+  return api(`/v1/workspaces/${workspaceId}/files/${fileId}`, { method: 'DELETE' }).then(
+    () => undefined,
+  )
+}
+
 export interface DataColumn {
   id: string
   name: string

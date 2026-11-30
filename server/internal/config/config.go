@@ -27,6 +27,9 @@ type Config struct {
 	// OpenAI-compatible endpoint per server, never per-workspace secrets.
 	// An empty API key disables the AI node with a clear error.
 	LLM LLMConfig
+	// DataDir is where the File Studio stores uploads (sha256-keyed
+	// objects). Defaults to ./data.
+	DataDir string
 	// CookieSecure sets the Secure flag on session cookies. Enable when
 	// serving the API over HTTPS (e.g. the public demo behind TLS).
 	CookieSecure bool
@@ -67,6 +70,7 @@ func Load() Config {
 			APIKey:  envOr("ORBIT_LLM_API_KEY", ""),
 			Model:   envOr("ORBIT_LLM_MODEL", ""),
 		},
+		DataDir:      envOr("ORBIT_DATA_DIR", "./data"),
 		CookieSecure: os.Getenv("ORBIT_COOKIE_SECURE") == "true",
 	}
 }
