@@ -33,6 +33,44 @@ docker compose up -d
 
 The API applies database migrations automatically at startup.
 
+### Self-hosting and network exposure
+
+The Compose file is configured for local use. It publishes the web UI on
+`8081:80`, the API directly on `8082:8080`, and PostgreSQL on `5434:5432`.
+These mappings bind to all host interfaces by default, and the stack does not
+provide TLS. Do not expose the database port to untrusted networks. The API
+only needs PostgreSQL on the internal Compose network at `db:5432`; remove
+the database `ports` mapping unless host access is needed. If you do need host
+access, bind it to loopback, for example `127.0.0.1:5434:5432`. Changing the
+host port alone does not secure the database.
+
+Before making an instance reachable outside your machine:
+
+- Replace the development database credentials. In `compose.yaml`, update
+  `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` under `db`, and
+  update the matching credentials and database in the API's
+  `ORBIT_DATABASE_URL`. Compose currently hard-codes these values, so setting
+  a shell variable alone does not change the containers. Keep production
+  secrets out of version control; URL-encode special characters in a password
+  used in `ORBIT_DATABASE_URL`.
+- The Compose stack serves HTTP, not HTTPS. For a TLS reverse proxy running on
+  the Docker host, bind the web port to loopback (`127.0.0.1:8081:80`) and
+  remove the API's `8082:8080` mapping; the web container already proxies
+  browser API requests to the API service internally. If the reverse proxy is
+  another container, connect it to the Compose network instead of publishing
+  the web or API ports publicly.
+- When TLS terminates before the API, set `ORBIT_COOKIE_SECURE` to the literal
+  value `true` in the API service's `environment` so session cookies are sent
+  only over HTTPS. Compose currently leaves it unset. `ORBIT_CORS_ORIGINS`
+  defaults to the local Vite dev server; the Compose web UI and API share an
+  origin through nginx, so change CORS only when a separate browser origin
+  needs direct API access. List only the exact allowed origins, separated by
+  commas.
+
+`POSTGRES_PASSWORD` initializes a new database volume; changing it in
+`compose.yaml` does not rotate the password in an already-initialized
+`orbit-db` volume. Update the password in PostgreSQL as part of rotation.
+
 ## Development
 
 Prerequisites: Go 1.26+, Node 22+, Docker.
@@ -58,15 +96,33 @@ Requires the dev database (`docker compose up -d db`). CI runs the same suite ag
 
 ### Configuration
 
+These are the API's defaults from `server/internal/config`. The Compose file
+explicitly sets `ORBIT_HTTP_ADDR` and `ORBIT_DATABASE_URL`; its database URL
+uses the internal hostname `db:5432`, while the default below is for running
+the API directly on your host. To configure other API settings in Compose,
+add them to the `api` service's `environment` section.
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `ORBIT_HTTP_ADDR` | `:8080` | API listen address |
 | `ORBIT_DATABASE_URL` | `postgres://orbit:orbit@localhost:5434/orbit?sslmode=disable` | PostgreSQL connection string |
 | `ORBIT_CORS_ORIGINS` | `http://localhost:5173` | Allowed browser origins (comma-separated) |
+| `ORBIT_COOKIE_SECURE` | `false` | Set to the literal `true` when the API is served over HTTPS; enables the Secure flag on session cookies |
+| `ORBIT_DATA_DIR` | `./data` | Directory for File Studio's disk-backed uploads |
 | `ORBIT_SMTP_HOST` | *(empty)* | Outbound SMTP relay for email nodes — empty disables email with a clear error |
 | `ORBIT_SMTP_PORT` | `587` | SMTP relay port |
 | `ORBIT_SMTP_USER` / `ORBIT_SMTP_PASS` | *(empty)* | SMTP credentials |
 | `ORBIT_SMTP_FROM` | `orbit@localhost` | Envelope sender |
+| `ORBIT_LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible endpoint for AI workflow nodes |
+| `ORBIT_LLM_API_KEY` | *(empty)* | API key for the configured LLM endpoint |
+| `ORBIT_LLM_MODEL` | *(empty)* | Model name sent to the configured endpoint |
+
+The Compose stack does not currently mount a persistent volume for
+`ORBIT_DATA_DIR`. File Studio uploads are stored on disk, not in PostgreSQL.
+For self-hosting, configure a persistent volume at this path, ensure it is
+writable by the API container's non-root user (UID 10001), and include it in
+backups. Until then, uploaded files are not retained with the PostgreSQL
+volume when the API container is replaced.
 
 ### Webhooks
 
@@ -118,15 +174,23 @@ your auth and tenant isolation for you.
 
 ## Backups
 
-The database is the single source of truth; backing it up backs up everything.
+Back up PostgreSQL and the File Studio data directory. PostgreSQL contains
+workspace records and file metadata; uploaded file contents are stored
+separately under `ORBIT_DATA_DIR`. The Compose stack does not currently
+persist that directory, so configure its persistent volume before relying on
+File Studio uploads.
 
 ```bash
 # Backup
 docker compose exec -T db pg_dump -U orbit -d orbit > backups/orbit-$(date +%Y%m%d-%H%M%S).sql
 
-# Restore (into a fresh volume: docker compose down -v, up -d db, then)
+# Restore into an empty database that is already running
 cat backups/orbit-YYYYMMDD-HHMMSS.sql | docker compose exec -T db psql -U orbit -d orbit
 ```
+
+Do not use `docker compose down -v` to prepare a restore on an existing
+instance: it deletes all Compose-managed volumes. Restore into a deliberately
+fresh database instead, and preserve the File Studio data directory separately.
 
 The restore path is verified: a dump of the alpha schema (15 tables) restores cleanly with all data intact.
 
