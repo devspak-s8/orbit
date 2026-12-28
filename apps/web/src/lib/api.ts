@@ -948,6 +948,10 @@ export interface DataRecord {
   updatedAt: string
 }
 
+export function fetchPublicFormShape(token: string): Promise<DataColumn[]> {
+  return api<{ columns: DataColumn[] }>(`/forms/${token}/shape`).then((r) => r.columns)
+}
+
 export function submitPublicForm(token: string, values: Record<string, unknown>): Promise<DataRecord> {
   return api<{ record: DataRecord }>(`/forms/${token}`, {
     method: 'POST',

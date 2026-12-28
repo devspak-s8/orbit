@@ -271,6 +271,8 @@ export default function App() {
         <Route path="/login" element={<Login onSuccess={setMe} />} />
         <Route path="/signup" element={<Signup onSuccess={setMe} />} />
         <Route path="/join/:code" element={<Join />} />
+        <Route path="/forms/:token" element={<PublicForm />} />
+        <Route path="/status/:token" element={<PublicStatusPage />} />
         <Route path="*" element={<Navigate to="/login" replace state={{ from: location }} />} />
       </Routes>
     )
