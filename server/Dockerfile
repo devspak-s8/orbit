@@ -15,5 +15,8 @@ RUN apk add --no-cache ca-certificates wget \
 COPY --from=build /out/orbit-api /usr/local/bin/orbit-api
 
 USER orbit
+# The default ORBIT_DATA_DIR (./data) must resolve somewhere the non-root
+# user can write.
+WORKDIR /home/orbit
 EXPOSE 8080
 ENTRYPOINT ["orbit-api"]
