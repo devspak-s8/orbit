@@ -56,9 +56,12 @@ Before making an instance reachable outside your machine:
 - The Compose stack serves HTTP, not HTTPS. For a TLS reverse proxy running on
   the Docker host, bind the web port to loopback (`127.0.0.1:8081:80`) and
   remove the API's `8082:8080` mapping; the web container already proxies
-  browser API requests to the API service internally. If the reverse proxy is
-  another container, connect it to the Compose network instead of publishing
-  the web or API ports publicly.
+  `/v1` API requests to the API service internally. It does not forward
+  `/mcp`, so removing the mapping cuts off MCP clients. If you use them, bind
+  the API to loopback instead (`127.0.0.1:8082:8080`) and, for remote clients,
+  route `/mcp` to it from the TLS proxy. If the reverse proxy is another
+  container, connect it to the Compose network instead of publishing the web
+  or API ports publicly.
 - When TLS terminates before the API, set `ORBIT_COOKIE_SECURE` to the literal
   value `true` in the API service's `environment` so session cookies are sent
   only over HTTPS. Compose currently leaves it unset. `ORBIT_CORS_ORIGINS`
@@ -117,12 +120,27 @@ add them to the `api` service's `environment` section.
 | `ORBIT_LLM_API_KEY` | *(empty)* | API key for the configured LLM endpoint |
 | `ORBIT_LLM_MODEL` | *(empty)* | Model name sent to the configured endpoint |
 
-The Compose stack does not currently mount a persistent volume for
-`ORBIT_DATA_DIR`. File Studio uploads are stored on disk, not in PostgreSQL.
-For self-hosting, configure a persistent volume at this path, ensure it is
-writable by the API container's non-root user (UID 10001), and include it in
-backups. Until then, uploaded files are not retained with the PostgreSQL
-volume when the API container is replaced.
+File Studio uploads are stored on disk under `ORBIT_DATA_DIR`, not in
+PostgreSQL. In the Compose stack the default `./data` resolves to `/data`,
+which the API container's non-root user (UID 10001) cannot create, so uploads
+fail with a 500 error. To enable them, add a persistent volume in
+`compose.yaml`:
+
+```yaml
+services:
+  api:
+    environment:
+      ORBIT_DATA_DIR: /home/orbit/data
+    volumes:
+      - orbit-files:/home/orbit
+
+volumes:
+  orbit-files:
+```
+
+Merge these keys into the existing sections. Mount the volume at
+`/home/orbit`, which that user already owns; a new named volume mounted at
+`/data` is owned by root and uploads still fail.
 
 ### Webhooks
 
@@ -176,16 +194,27 @@ your auth and tenant isolation for you.
 
 Back up PostgreSQL and the File Studio data directory. PostgreSQL contains
 workspace records and file metadata; uploaded file contents are stored
-separately under `ORBIT_DATA_DIR`. The Compose stack does not currently
-persist that directory, so configure its persistent volume before relying on
-File Studio uploads.
+separately under `ORBIT_DATA_DIR`. The Compose stack needs the volume described
+in [Configuration](#configuration) before File Studio uploads work.
+
+These commands use the default `orbit` user and database. If you changed
+`POSTGRES_USER` or `POSTGRES_DB`, pass the new values to `-U` and `-d`. The
+file commands assume the `/home/orbit` volume and at least one upload.
 
 ```bash
-# Backup
+mkdir -p backups
+
+# Back up the database
 docker compose exec -T db pg_dump -U orbit -d orbit > backups/orbit-$(date +%Y%m%d-%H%M%S).sql
+
+# Back up File Studio uploads
+docker compose exec -T api tar -C /home/orbit -czf - data > backups/orbit-files-$(date +%Y%m%d-%H%M%S).tar.gz
 
 # Restore into an empty database that is already running
 cat backups/orbit-YYYYMMDD-HHMMSS.sql | docker compose exec -T db psql -U orbit -d orbit
+
+# Restore File Studio uploads
+cat backups/orbit-files-YYYYMMDD-HHMMSS.tar.gz | docker compose exec -T api tar -C /home/orbit -xzf -
 ```
 
 Do not use `docker compose down -v` to prepare a restore on an existing
