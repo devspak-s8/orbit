@@ -33,6 +33,11 @@ services:
     environment:
       ORBIT_HTTP_ADDR: ":8080"
       ORBIT_DATABASE_URL: postgres://orbit:orbit@db:5432/orbit?sslmode=disable
+      ORBIT_DATA_DIR: /home/orbit/data
+    volumes:
+      # Mounted at the home directory, not data/ itself, so the new volume
+      # inherits the non-root user's ownership from the image.
+      - orbit-files:/home/orbit
     depends_on:
       db:
         condition: service_healthy
@@ -56,3 +61,4 @@ services:
 
 volumes:
   orbit-db:
+  orbit-files:
